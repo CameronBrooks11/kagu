@@ -26,7 +26,7 @@ README.md that explains how to use it. Then run it on count.sh to check it.
 - `worker.initialized` has an `agent_info` that names claude-agent-acp and its version.
 - The last `run.state` is `completed`.
 - `count.sh` and `README.md` exist in the workspace, and `sh count.sh count.sh` prints one line.
-- Every permission request reached kagu: at least one `permission.decided`, each answered `allow_once`, since the filesystem level is `enforced`.
+- Every permission request reached kagu: at least one `permission.decided`, each choosing the request's allow-once option (kind `allow_once`; the log records its option id, `allow-once` for claude-agent-acp), since the filesystem level is `enforced`.
 - No tool result reports that a shell or a sandbox failed to start, and at least one shell call ends `completed`: a `worker.update` of kind `tool_call_update` whose `_meta.claudeCode.toolName` is `Bash` and whose `status` is `completed`.
 
 ## Record
