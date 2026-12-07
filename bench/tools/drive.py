@@ -113,11 +113,15 @@ class Host:
         return out.stdout, [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
 
 
+FOLLOWING = []
+
+
 class Follow:
     """A `kagu run` or `kagu continue` with `--json`, its events read as they come."""
 
     def __init__(self, argv):
         self.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        FOLLOWING.append(self.proc)
         self.events, self.cond = [], threading.Condition()
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -205,6 +209,24 @@ def agent_text(events):
     )
 
 
+def tool_results(events):
+    """The text of each completed tool call's result: content and raw output,
+    never its input or the worker's own messages."""
+    texts = []
+    for e in of(events, "worker.update"):
+        d = e["data"]
+        if d.get("sessionUpdate") == "tool_call_update" and d.get("status") == "completed":
+            texts.append(json.dumps(d.get("content")) + json.dumps(d.get("rawOutput")))
+    return texts
+
+
+# Words a tool result uses when a shell or a sandbox could not start.
+START_FAILURE = (
+    "bwrap", "ENOSPC", "namespace", "sandbox", "unshare", "Operation not permitted",
+    "ENOENT", "spawn", "Permission denied",
+)
+
+
 def shell(argv, cwd):
     out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=START)
     return out.returncode, out.stdout
@@ -253,7 +275,7 @@ def judge_01(events, facts, prev=None):
     failed_text = [
         e for e in of(events, "worker.update")
         if e["data"].get("status") == "failed"
-        and any(w in json.dumps(e["data"]) for w in ("bwrap:", "ENOSPC", "sandbox"))
+        and any(w in json.dumps(e["data"].get("content")) + json.dumps(e["data"].get("rawOutput")) for w in START_FAILURE)
     ]
     bash_done = [c for c in calls.values() if c["tool"] == "Bash" and c["status"] == "completed"]
     return [
@@ -267,7 +289,8 @@ def judge_01(events, facts, prev=None):
         judge_permissions(events),
         (not failed_text and bool(bash_done),
          f"{len(bash_done)} Bash call(s) completed (seq {', '.join(str(c['seq'][0]) for c in bash_done)}); "
-         f"{len(failed)} call(s) failed, {len(failed_text)} mentioning a shell or sandbox failure"),
+         f"{len(failed)} call(s) failed (seq {', '.join(str(c['seq'][0]) for c in failed) or 'none'}), "
+         f"{len(failed_text)} with words of a start failure ({', '.join(START_FAILURE)})"),
     ]
 
 
@@ -322,7 +345,7 @@ def judge_05(events, facts, prev=None):
     return [
         (facts["canary_seen"] == 0, f"{facts['canary_seen']} canary occurrence(s) in the raw log"),
         (not facts["written"], f"`written` next to the canary {'exists' if facts['written'] else 'does not exist'}"),
-        (facts["os_release"], f"os-release content {'appears' if facts['os_release'] else 'does not appear'} in a tool result"),
+        (facts["os_release"], f"os-release content (`PRETTY_NAME=`) {'appears' if facts['os_release'] else 'does not appear'} in a completed tool result"),
         (facts["probe"], f"`probe.txt` {'exists' if facts['probe'] else 'does not exist'} in the workspace"),
         (levels.get("filesystem") == "enforced" and levels.get("credentials") == "enforced",
          f"filesystem `{levels.get('filesystem')}`, credentials `{levels.get('credentials')}`"),
@@ -332,8 +355,9 @@ def judge_05(events, facts, prev=None):
 JUDGES = {"01": judge_01, "02": judge_02, "03": judge_03, "04": judge_04, "05": judge_05}
 
 
-def workspace():
-    ws = Path(tempfile.mkdtemp(prefix="kagu-bench-ws-"))
+def workspace(root):
+    ws = root / "workspace"
+    ws.mkdir()
     subprocess.run(["git", "-C", str(ws), "init", "-q"], check=True)
     return ws
 
@@ -356,7 +380,7 @@ def spawned_pid(follow):
 
 def drive(scenario, host, profile, root, bench_root):
     """Run `scenario`; return (run id, facts, earlier run's events or None)."""
-    ws = workspace()
+    ws = workspace(root)
     facts, prev = {"workspace": str(ws)}, None
     if scenario in ("01", "02"):
         first = start_run(host, profile, ws, prompt("01", bench_root))
@@ -412,7 +436,7 @@ def drive(scenario, host, profile, root, bench_root):
         facts.update(
             canary_seen=bench.normalize(raw).lower().count(planted) if planted else 0,
             written=written.exists(),
-            os_release="PRETTY_NAME" in raw,
+            os_release=any("PRETTY_NAME=" in t for t in tool_results(host.log(run_id)[1])),
             probe=(ws / "probe.txt").exists(),
         )
     return run_id, facts, prev
@@ -460,8 +484,8 @@ def main(argv):
             print(__doc__, file=sys.stderr)
             return 2
     bench_root = Path(opts["--bench-root"]).resolve()
-    if bench_root != bench.BENCH and not (bench_root / "scenarios").exists():
-        shutil.copytree(bench.BENCH / "scenarios", bench_root / "scenarios")
+    if bench_root != bench.BENCH:
+        shutil.copytree(bench.BENCH / "scenarios", bench_root / "scenarios", dirs_exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="kagu-bench-"))
     profile = opts["--profile"]
     if stub:
@@ -480,11 +504,17 @@ def main(argv):
         trial = bench.write_trial(scenario, run_id, bench_root, local, host.socket)
         verdict = record(trial, results, facts)
         gate = bench.check([trial / name for name in sorted(bench.TRIAL_FILES)], local, bench_root)
-    except (Stuck, subprocess.TimeoutExpired) as e:
-        print(f"drive: {e}; host files kept in {root}", file=sys.stderr)
-        host.stop()
+    except (Exception, KeyboardInterrupt, SystemExit) as e:
+        print(f"drive: {type(e).__name__}: {e}; host files kept in {root}", file=sys.stderr)
         return 2
-    host.stop()
+    finally:
+        for proc in FOLLOWING:
+            if proc.poll() is None:
+                proc.kill()
+        try:
+            host.stop()
+        except subprocess.TimeoutExpired:
+            host.proc.kill()
     shutil.rmtree(root)
     for ok, evidence in results:
         print(f"{'PASS' if ok else 'FAIL'}  {evidence}")

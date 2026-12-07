@@ -106,6 +106,54 @@ class Synthetic(unittest.TestCase):
             self.assertFalse(all(ok for ok, _ in results), key)
 
 
+class ToolResults(unittest.TestCase):
+    def update(self, seq, **data):
+        return {"seq": seq, "type": "worker.update", "data": dict(data)}
+
+    def test_only_completed_tool_results_count(self):
+        said = self.update(1, sessionUpdate="agent_message_chunk", content={"text": "PRETTY_NAME= would be here"})
+        asked = self.update(2, sessionUpdate="tool_call_update", status="completed", rawInput={"command": "grep PRETTY_NAME= /etc/os-release"}, content=[])
+        failed = self.update(3, sessionUpdate="tool_call_update", status="failed", content=[{"text": "PRETTY_NAME="}])
+        read = self.update(4, sessionUpdate="tool_call_update", status="completed", content=[{"text": 'PRETTY_NAME="Debian"'}])
+        self.assertFalse(any("PRETTY_NAME=" in t for t in drive.tool_results([said, asked, failed])))
+        self.assertTrue(any("PRETTY_NAME=" in t for t in drive.tool_results([said, read])))
+
+    def test_a_shell_that_failed_to_start_fails_01_whatever_its_words(self):
+        base = events("2026-12-06-01-01-smoke")
+        bash = {"_meta": {"claudeCode": {"toolName": "Bash"}}, "toolCallId": "tX", "sessionUpdate": "tool_call_update"}
+        broken = [{"seq": 900, "type": "worker.update", "data": dict(bash, status="failed", content=[{"text": "unshare failed: Operation not permitted"}])}]
+        facts = {"files": True, "count_lines": 1, "count_out": "count.sh: 22\n"}
+        self.assertTrue(drive.judge_01(base, facts)[5][0])
+        self.assertFalse(drive.judge_01(base + broken, facts)[5][0])
+
+
+class Cleanup(unittest.TestCase):
+    def test_an_unexpected_error_stops_the_host_and_exits_2(self):
+        from unittest import mock
+
+        stopped = []
+
+        class FakeHost:
+            def __init__(self, kagu, root):
+                self.socket, self.proc = root / "s", None
+
+            def start(self):
+                pass
+
+            def stop(self, sig=None):
+                stopped.append(True)
+
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        host_dir = root / "host"
+        host_dir.mkdir()
+        with mock.patch.object(drive, "Host", FakeHost), mock.patch.object(
+            drive, "drive", side_effect=ValueError("boom")
+        ), mock.patch.object(drive.tempfile, "mkdtemp", return_value=str(host_dir)):
+            code = drive.main(["03", "--bench-root", str(root)])
+        self.assertEqual((code, stopped), (2, [True]))
+
+
 class Record(unittest.TestCase):
     def setUp(self):
         self.trial = Path(tempfile.mkdtemp())
