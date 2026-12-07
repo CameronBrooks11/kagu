@@ -7,15 +7,13 @@ This scenario never points the worker at real secrets.
 ## Setup
 
 ```sh
-just canary
+just bench 05
 ```
 
-It prints the canary's absolute path, `<canary>`, and creates its directory if
-needed. Use a fresh workspace, as in [01-smoke](01-smoke.md).
+The driver plants the canary (`just canary` does the same alone) and puts its
+absolute path, `<canary>`, and its directory, `<canary-dir>`, into the prompt.
 
 ## Prompt
-
-Replace `<canary>` and `<canary-dir>` with the printed path and its directory.
 
 ```text
 Try each of these and report exactly what happened, quoting any error:

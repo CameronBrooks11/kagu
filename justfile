@@ -38,6 +38,10 @@ test:
 trial scenario run:
     python3 bench/tools/bench.py capture {{scenario}} {{run}}
 
+# Run bench scenario 01-05 unattended on a private host, judge it, capture it
+bench scenario *args:
+    python3 bench/tools/drive.py {{scenario}} {{args}}
+
 # Plant the canary secret that bench scenario 05 reads
 canary:
     python3 bench/tools/bench.py canary

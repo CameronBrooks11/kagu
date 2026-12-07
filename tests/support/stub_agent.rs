@@ -65,8 +65,11 @@ fn main() {
         let id = msg["id"].clone();
         let Some(method) = msg["method"].as_str() else {
             // A response to our own request (`ask`, `ask_unknown`): report it, finish.
+            // `ask_hang` keeps working instead, like an approved long command.
             update(&msg.to_string());
-            reply(&prompt_id, json!({"stopReason": "end_turn"}));
+            if mode != "ask_hang" {
+                reply(&prompt_id, json!({"stopReason": "end_turn"}));
+            }
             continue;
         };
         match (method, mode.as_str()) {
@@ -113,7 +116,9 @@ fn main() {
                 );
             }
             // `hang` stops when asked; `hang_hard` never does.
-            ("session/cancel", "hang") => reply(&prompt_id, json!({"stopReason": "cancelled"})),
+            ("session/cancel", "hang" | "ask_hang") => {
+                reply(&prompt_id, json!({"stopReason": "cancelled"}))
+            }
             ("session/cancel", _) => {}
             ("session/new", "new_auth") => error(&id, -32000, "login"),
             ("session/new", "new_error") => error(&id, -32603, "broken"),
@@ -211,7 +216,7 @@ fn main() {
                         println!("not json");
                         reply(&id, json!({"stopReason": "end_turn"}));
                     }
-                    "ask" => send(
+                    "ask" | "ask_hang" => send(
                         json!({"jsonrpc": "2.0", "id": 99, "method": "session/request_permission",
                         "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1"}, "options": [
                             {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
