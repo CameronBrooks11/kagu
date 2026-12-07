@@ -75,6 +75,13 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --version
       - run: just test-integration
+      # The bench driver end to end, on a private host with the stub worker:
+      # cancel (03) and a host killed mid-run (04)
+      - name: bench drivers
+        run: |
+          for scenario in 03 04; do
+            KAGU=target/debug/kagu python3 bench/tools/drive.py "$scenario" --stub --bench-root "$RUNNER_TEMP/bench"
+          done
 
   # Any change under bench/, a hand-edited trial.md included, is checked for
   # identifiers and edited logs whatever the code filter decides
