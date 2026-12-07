@@ -354,15 +354,23 @@ def kagu_binary():
     return shutil.which("kagu") or "kagu"
 
 
+# What the kagu binary is built from: a change here makes an older binary stale.
+SOURCE = ("src", "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", ".cargo")
+
+
 def build_info(binary):
-    """The commit the checkout is at, and whether `binary` was built since."""
+    """The commit the checkout is at, the last commit that changed kagu's
+    source, and whether `binary` was built after that one. A later commit
+    that touches only docs or the bench does not make a binary stale. It
+    compares a file time with a commit time, so a build made just before its
+    commit, or a rebase, reads false: the safe side."""
     commit = run(["git", "-C", str(REPO), "rev-parse", "HEAD"])
     if not commit:
         sys.exit("bench: no git commit to record; capture from a kagu checkout")
-    committed = run(["git", "-C", str(REPO), "log", "-1", "--format=%ct"])
+    source = (run(["git", "-C", str(REPO), "log", "-1", "--format=%H %ct", "--", *SOURCE]) or "").split()
     try:
-        built_after = Path(binary).stat().st_mtime >= int(committed)
-    except (OSError, TypeError, ValueError):
+        built_after = Path(binary).stat().st_mtime >= int(source[1])
+    except (OSError, IndexError, ValueError):
         built_after = None
     dirty = run(["git", "-C", str(REPO), "status", "--porcelain", "--", ":!bench"])
     # The client that read the log; the host that ran the run may be
@@ -370,8 +378,9 @@ def build_info(binary):
     return {
         "kagu_commit": commit,
         "kagu_tree_dirty": bool(dirty),
+        "kagu_source_commit": source[0] if source else None,
         "kagu_client": binary,
-        "kagu_client_built_after_commit": built_after,
+        "kagu_client_built_after_source_commit": built_after,
     }
 
 

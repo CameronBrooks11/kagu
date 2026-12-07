@@ -43,11 +43,13 @@ A trial holds three files:
   rest of the file. An edit after capture fails the gate; anyone can run the
   tool, so the hash catches edits, not forgery.
 - `env.json`: the kagu commit, whether the tree outside `bench/` was dirty,
-  which kagu client read the log and whether it was built after that commit
-  (the host that ran the run may be another build, which this cannot see),
-  the kernel, bwrap's version, the adapter's `agent_info`, and the run's
-  substrate, levels and final state. Nothing is typed by hand. Capture
-  refuses to run outside a git checkout.
+  the last commit that changed kagu's source (`src/`, `Cargo.*`, `build.rs`,
+  `rust-toolchain.toml`, `.cargo/`), which kagu client read the log and
+  whether it was built after that commit by file time, so a build made just
+  before its commit reads false. The host that ran the run may be another
+  build, which this cannot see. It also records the kernel, bwrap's version,
+  the adapter's `agent_info`, and the run's substrate, levels and final state.
+  Nothing is typed by hand. Capture refuses to run outside a git checkout.
 - `trial.md`: the criteria, ticked with evidence by the driver or by you.
   You add the observations, confirm or change the verdict, and list the
   issues filed.
