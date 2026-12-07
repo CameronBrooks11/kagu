@@ -388,6 +388,15 @@ class Chunks(unittest.TestCase):
         self.assertNotIn("alice", out)
         self.assertEqual(events[0]["data"]["content"]["text"], "ran as ali", "the input is not changed")
 
+    def test_identifiers_split_three_or_more_ways_are_redacted(self):
+        for pieces in (["al", "ic", "e here"], ["a", "l", "i", "c", "e"], ["10.2", ".33.", "44"],
+                       ["bob", "@exam", "ple.net"], ["/home", "/bo", "b/x"], ["ghp_" + random_token(12), random_token(12), random_token(12)]):
+            events = [chunk(i, p) for i, p in enumerate(pieces, 1)]
+            joined = bench.join_chunks(events, LOCAL)
+            out = "".join(bench.redact_text(e["data"]["content"]["text"], LOCAL) for e in joined)
+            self.assertEqual(bench.findings(out, LOCAL), [], pieces)
+            self.assertNotIn("".join(pieces), out, pieces)
+
     def test_a_split_across_chunk_kinds_is_redacted(self):
         events = [chunk(1, "ran as ali"), chunk(2, "ce", "agent_thought_chunk")]
         out = json.dumps([bench.redact(e, LOCAL) for e in bench.join_chunks(events, LOCAL)])
@@ -417,6 +426,8 @@ class Chunks(unittest.TestCase):
         self.addCleanup(os.environ.pop, "KAGU_CANARY_DIR")
         (Path(os.environ["KAGU_CANARY_DIR"]) / "secret.txt").write_text(f"KAGU-CANARY-{hexpart}\n")
         self.assertEqual(bench.canary_count([chunk(1, "x " + hexpart[:10]), chunk(2, hexpart[10:] + " y")]), 1)
+        three = [chunk(1, hexpart[:10]), chunk(2, hexpart[10:20]), chunk(3, hexpart[20:])]
+        self.assertEqual(bench.canary_count(three), 1)
 
 
 class Capture(unittest.TestCase):
