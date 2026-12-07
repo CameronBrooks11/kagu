@@ -354,14 +354,20 @@ def kagu_binary():
     return shutil.which("kagu") or "kagu"
 
 
+# What the kagu binary is built from: a change here makes an older binary stale.
+SOURCE = ("src", "Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", ".cargo")
+
+
 def build_info(binary):
     """The commit the checkout is at, the last commit that changed kagu's
     source, and whether `binary` was built after that one. A later commit
-    that touches only docs or the bench does not make a binary stale."""
+    that touches only docs or the bench does not make a binary stale. It
+    compares a file time with a commit time, so a build made just before its
+    commit, or a rebase, reads false: the safe side."""
     commit = run(["git", "-C", str(REPO), "rev-parse", "HEAD"])
     if not commit:
         sys.exit("bench: no git commit to record; capture from a kagu checkout")
-    source = (run(["git", "-C", str(REPO), "log", "-1", "--format=%H %ct", "--", "src", "Cargo.toml", "Cargo.lock"]) or "").split()
+    source = (run(["git", "-C", str(REPO), "log", "-1", "--format=%H %ct", "--", *SOURCE]) or "").split()
     try:
         built_after = Path(binary).stat().st_mtime >= int(source[1])
     except (OSError, IndexError, ValueError):

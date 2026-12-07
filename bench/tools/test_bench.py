@@ -435,11 +435,11 @@ class Capture(unittest.TestCase):
             if "rev-parse" in argv:
                 return "c" * 40
             if "--format=%H %ct" in argv:
-                assert argv[-3:] == ["src", "Cargo.toml", "Cargo.lock"], argv
+                assert argv[-len(bench.SOURCE):] == list(bench.SOURCE), argv
                 return "s" * 40 + " " + str(self.source_time)
             return ""
 
-        for self.source_time, built_after in ((999, True), (1001, False)):
+        for self.source_time, built_after in ((999, True), (1000, True), (1001, False)):
             with mock.patch.object(bench, "run", side_effect=fake):
                 info = bench.build_info(str(binary))
             self.assertEqual(info["kagu_source_commit"], "s" * 40)
