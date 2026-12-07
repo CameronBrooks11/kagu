@@ -21,8 +21,8 @@ earlier attempt before it could be canceled.
 - **Claude Code refused the prompt's command.**
   - Seq 595: the first Bash call failed with `Blocked: standalone sleep 120. … use run_in_background: true.`
   - The worker then ran `sleep 120` in the background (seq 598 to 605, `completed`), so its turn was not busy with the command when the cancel arrived.
-- **No permission request reached kagu.** Neither Bash call produced a `permission.decided`, although the profile pins `defaultMode` to `default`: Claude Code approved these `sleep` commands itself. In trial 2026-12-06-01-01-smoke, a Bash call did ask. So shell commands reach kagu only when Claude Code would ask for them.
-- **Account data in the log:** `_auth/status_update` messages carry the account's email, which is redacted, the organization name `<email>'s Organization`, and `plan: max`.
+- **No permission request reached kagu.** Neither Bash call produced a `permission.decided`, although the profile pins `defaultMode` to `default`. Claude Code blocked the first call by its own rule, and ran the second, backgrounded `sleep 120`, without asking. In trial 2026-12-06-01-01-smoke, a Bash call did ask. So shell commands reach kagu only when Claude Code would ask for them.
+- **Account data in the log:** `_auth/status_update` messages carry the account's email, which is redacted, the organization name `<email>'s Organization`, `plan: max`, and plan labels (`Claude Max` and, at seq 580, `Claude Ultra`).
 
 ## Verdict
 
