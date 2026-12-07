@@ -25,7 +25,7 @@
   | Bash | 341 to 348 | `completed` | 344, `…TCZzmVdk` | seq 345, `allow-once` |
   | Edit `README.md` | 354 to 362 | `completed` | 358, `…Nc2CxH8n` | seq 359, `allow-once` |
 
-- **The session carried the earlier turn.** The worker used Edit on `count.sh` and `README.md` with no Read call in this run. Claude Code's Edit needs the file read earlier in the same session, so the edits relied on the resumed session's history. The worker also updated the README's example output without being told it existed.
+- **The session carried the earlier turn.** The worker used Edit on `count.sh` and `README.md` with no Read call in this run. Claude Code's Edit needs the file read earlier in the same session: the Claude Code binary bundled with the adapter holds the refusal `File has not been read yet. Read it first before writing to it.` So the edits relied on the resumed session's history. The worker also updated the README's example output without being told it existed.
 - **Its README counts are right.** After the change the README's example says `count.sh: 27` and `README.md: 26`, and `wc -l` gives 27 and 26.
 - **The prompt mentioned the earlier work** ("you wrote it"), so the absence of a question is weaker evidence than the edits without a Read.
 
