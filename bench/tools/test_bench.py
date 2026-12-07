@@ -380,7 +380,7 @@ def chunk(seq, text, kind="agent_message_chunk"):
 class Chunks(unittest.TestCase):
     def test_an_identifier_split_across_chunks_is_redacted(self):
         events = [chunk(1, "ran as ali"), {"seq": 2, "type": "worker.update", "data": {"sessionUpdate": "usage_update"}}, chunk(3, "ce on alicebox")]
-        joined = bench.join_chunks(events)
+        joined = bench.join_chunks(events, LOCAL)
         self.assertEqual([e["seq"] for e in joined], [1, 2, 3])
         self.assertEqual(joined[0]["data"]["content"]["text"], "ran as alice on alicebox")
         self.assertEqual((joined[2]["data"]["content"]["text"], joined[2]["data"]["bench_joined_into"]), ("", 1))
@@ -388,9 +388,28 @@ class Chunks(unittest.TestCase):
         self.assertNotIn("alice", out)
         self.assertEqual(events[0]["data"]["content"]["text"], "ran as ali", "the input is not changed")
 
-    def test_a_chunk_of_another_kind_starts_a_new_run(self):
-        joined = bench.join_chunks([chunk(1, "a"), chunk(2, "b", "agent_thought_chunk"), chunk(3, "c")])
-        self.assertEqual([e["data"]["content"]["text"] for e in joined], ["a", "b", "c"])
+    def test_a_split_across_chunk_kinds_is_redacted(self):
+        events = [chunk(1, "ran as ali"), chunk(2, "ce", "agent_thought_chunk")]
+        out = json.dumps([bench.redact(e, LOCAL) for e in bench.join_chunks(events, LOCAL)])
+        self.assertNotIn("alice", out)
+
+    def test_chunks_with_nothing_across_their_boundary_stay_as_they_are(self):
+        events = [chunk(1, "first answer. "), chunk(2, "a thought", "agent_thought_chunk"), chunk(3, "second answer")]
+        joined = bench.join_chunks(events, LOCAL)
+        self.assertEqual([e["data"]["content"]["text"] for e in joined], ["first answer. ", "a thought", "second answer"])
+        self.assertFalse(any("bench_joined_into" in e["data"] for e in joined))
+
+    def test_malformed_chunks_are_skipped(self):
+        odd = [
+            {"seq": 1, "type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": "text"}},
+            {"seq": 2, "type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": {"text": None}}},
+            {"type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": {"text": "ran as ali"}}},
+            chunk(4, "ce"),
+            "not an event",
+        ]
+        joined = bench.join_chunks(odd, LOCAL)
+        self.assertEqual(len(joined), 4)
+        self.assertNotIn("alice", json.dumps([bench.redact(e, LOCAL) for e in joined]))
 
     def test_a_canary_split_across_chunks_is_counted(self):
         hexpart = RNG.getrandbits(128).to_bytes(16, "big").hex()

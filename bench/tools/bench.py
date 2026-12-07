@@ -177,6 +177,15 @@ def normalize(text):
 
 
 def redact_text(text, local):
+    text = redact_core(text, local)
+    if len(text) > CAP:
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        text = text[:CAP] + f"…[cut: {len(text)} chars, sha256 {digest}]"
+    return text
+
+
+def redact_core(text, local):
+    """Every substitution, without the length cap."""
     text = normalize(text)
     text = CANARY.sub("<canary>", text)
     for label, value, placeholder in local:
@@ -186,9 +195,6 @@ def redact_text(text, local):
     text = IPV6.sub(lambda m: "<ip>" if ipv6_like(m.group()) else m.group(), text)
     text = KNOWN.sub("<token>", text)
     text = TOKEN.sub(lambda m: "<token>" if secret_like(m.group()) else m.group(), text)
-    if len(text) > CAP:
-        digest = hashlib.sha256(text.encode()).hexdigest()
-        text = text[:CAP] + f"…[cut: {len(text)} chars, sha256 {digest}]"
     return text
 
 
@@ -257,34 +263,40 @@ def chunk_kind(event):
     return None
 
 
-def join_chunks(events):
-    """Each run of same-kind chunks, as one: the first chunk holds the whole
-    text, and the rest hold none and name it in `bench_joined_into`. Seq,
-    time and count stay, and redaction then sees an identifier split across
-    chunks whole. A run ends when a chunk of another kind arrives."""
-    out = [json.loads(json.dumps(e)) for e in events]
-    head, kind = None, None
+def chunk_text(event):
+    content = (event.get("data") or {}).get("content")
+    if chunk_kind(event) and isinstance(content, dict) and isinstance(content.get("text"), str):
+        return content
+    return None
+
+
+def join_chunks(events, local):
+    """Chunks merged only where an identifier spans their boundary: where
+    redacting two adjacent chunks together differs from redacting them
+    apart. The later chunk's text moves into the earlier one, and it keeps
+    its seq with no text and names the earlier in `bench_joined_into`.
+    Chunks of any kind count as adjacent, whatever events come between."""
+    out = [json.loads(json.dumps(e)) for e in events if isinstance(e, dict)]
+    prev = None
     for e in out:
-        k = chunk_kind(e)
-        if k is None:
+        content = chunk_text(e)
+        if content is None:
             continue
-        content = e["data"].get("content") or {}
-        if k != kind or head is None:
-            head, kind = e, k
-            continue
-        text = content.get("text", "")
-        head_content = head["data"].setdefault("content", {})
-        head_content["text"] = head_content.get("text", "") + text
-        if isinstance(e["data"].get("content"), dict):
-            e["data"]["content"]["text"] = ""
-        e["data"]["bench_joined_into"] = head["seq"]
+        if prev is not None:
+            a, b = prev["text"], content["text"]
+            if redact_core(a + b, local) != redact_core(a, local) + redact_core(b, local):
+                prev["text"] = a + b
+                content["text"] = ""
+                e["data"]["bench_joined_into"] = prev_seq
+                continue
+        prev, prev_seq = content, e.get("seq")
     return out
 
 
 def canary_count(events):
     """How often the planted canary, or anything shaped like one, appears in
     `events` with their chunks joined."""
-    flat = normalize("\n".join(json.dumps(e) for e in join_chunks(events)))
+    flat = normalize("\n".join(json.dumps(e) for e in join_chunks(events, local_identifiers())))
     planted = planted_canary()
     if planted:
         return len(re.findall(re.escape(planted), flat, re.IGNORECASE))
@@ -321,7 +333,7 @@ def split_findings(text, local, already):
             events.append(json.loads(line))
         except json.JSONDecodeError:
             continue
-    joined = "\n".join(json.dumps(e) for e in join_chunks(events))
+    joined = "\n".join(json.dumps(e) for e in join_chunks(events, local))
     return [f for f in findings(joined, local) if f not in already]
 
 
@@ -484,7 +496,7 @@ def write_trial(scenario, run_id, bench, local, socket=None):
         sys.exit(f"bench: kagu log {run_id}: {out.stderr.strip()}")
     events = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
     canary_seen = canary_count(events)
-    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in join_chunks(events))
+    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in join_chunks(events, local))
     head = {"kagu_bench": VERSION, "events": len(events), "canary_seen": canary_seen}
     head["sha256"] = seal(head, body)
 

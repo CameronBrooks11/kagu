@@ -90,9 +90,12 @@ everything the model wrote, so capture redacts them:
 - **Long strings** over 4096 characters are cut, keeping their length and
   sha256.
 - **Streamed text** arrives in chunks, and an identifier can be split across
-  two. Each run of message chunks is joined into its first chunk before
-  redaction; the rest keep their seq and name it in `bench_joined_into`. The
-  gate joins them again when it checks a log.
+  two. Where redacting two adjacent chunks together differs from redacting
+  them apart, the later chunk's text moves into the earlier one; it keeps its
+  seq and names the earlier in `bench_joined_into`. Other chunks stay as they
+  are. The gate does the same when it checks a log. Text that arrives split in
+  other events, such as a tool result streamed in pieces, is not joined; kagu
+  reads worker output by line, and no recorded run has shown such a split.
 
 Then gates check every path under `bench/`:
 
