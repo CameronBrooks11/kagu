@@ -426,6 +426,25 @@ class Capture(unittest.TestCase):
             (trials / f"2026-01-01-{n:02d}-01-demo").mkdir()
         self.assertEqual(bench.next_trial(trials, "2026-01-01", "01-demo").name, "2026-01-01-101-01-demo")
 
+    def test_the_binary_is_judged_against_the_last_source_commit(self):
+        binary = self.root / "kagu-bin"
+        binary.write_text("")
+        os.utime(binary, (1000, 1000))
+
+        def fake(argv):
+            if "rev-parse" in argv:
+                return "c" * 40
+            if "--format=%H %ct" in argv:
+                assert argv[-3:] == ["src", "Cargo.toml", "Cargo.lock"], argv
+                return "s" * 40 + " " + str(self.source_time)
+            return ""
+
+        for self.source_time, built_after in ((999, True), (1001, False)):
+            with mock.patch.object(bench, "run", side_effect=fake):
+                info = bench.build_info(str(binary))
+            self.assertEqual(info["kagu_source_commit"], "s" * 40)
+            self.assertEqual(info["kagu_client_built_after_source_commit"], built_after)
+
     def test_capture_refuses_without_a_commit(self):
         with mock.patch.object(bench, "run", return_value=""):
             with self.assertRaises(SystemExit):

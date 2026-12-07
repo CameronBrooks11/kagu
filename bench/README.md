@@ -43,7 +43,7 @@ A trial holds three files:
   rest of the file. An edit after capture fails the gate; anyone can run the
   tool, so the hash catches edits, not forgery.
 - `env.json`: the kagu commit, whether the tree outside `bench/` was dirty,
-  which kagu client read the log and whether it was built after that commit
+  the last commit that changed kagu's source, which kagu client read the log and whether it was built after that source commit
   (the host that ran the run may be another build, which this cannot see),
   the kernel, bwrap's version, the adapter's `agent_info`, and the run's
   substrate, levels and final state. Nothing is typed by hand. Capture
