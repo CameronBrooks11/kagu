@@ -397,6 +397,21 @@ class Chunks(unittest.TestCase):
             self.assertEqual(bench.findings(out, LOCAL), [], pieces)
             self.assertNotIn("".join(pieces), out, pieces)
 
+    def test_no_prefix_of_a_longer_identifier_is_left(self):
+        local = [("git user.name", "Quux Zelda", "<name>"), ("user", "zelda", "<user>")]
+        for pieces, want in ((["by Qu", "ux Ze", "lda ok"], "by <name> ok"),
+                             (["mail john.s", "mith@exam", "ple.net ok"], "mail <email> ok")):
+            joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], local)
+            self.assertEqual("".join(bench.redact_text(e["data"]["content"]["text"], local) for e in joined), want)
+
+    def test_an_identifier_up_to_the_window_is_caught_whole(self):
+        local_part = "q" * 300
+        text = f"mail {local_part}@example.org ok"
+        pieces = [text[i:i + 10] for i in range(0, len(text), 10)]
+        joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], LOCAL)
+        out = "".join(bench.redact_text(e["data"]["content"]["text"], LOCAL) for e in joined)
+        self.assertEqual(out, "mail <email> ok")
+
     def test_a_split_across_chunk_kinds_is_redacted(self):
         events = [chunk(1, "ran as ali"), chunk(2, "ce", "agent_thought_chunk")]
         out = json.dumps([bench.redact(e, LOCAL) for e in bench.join_chunks(events, LOCAL)])

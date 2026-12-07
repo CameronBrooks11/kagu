@@ -277,35 +277,27 @@ WINDOW = 512
 
 def join_chunks(events, local):
     """Chunks merged only where an identifier spans their boundaries. Each
-    chunk is compared with the trailing chunks before it (up to WINDOW
-    characters): where redacting them together differs from redacting them
-    apart, the shortest such run of trailing chunks takes the new chunk's
-    text and theirs into its first chunk. The others keep their seq, hold no
-    text, and name that chunk in `bench_joined_into`. Chunks of any kind
-    count as adjacent, whatever events come between."""
+    chunk is compared with the trailing chunks before it, up to WINDOW
+    characters back: where redacting them together differs from redacting
+    them apart, the whole window takes the new chunk's text and theirs into
+    its first chunk, so no prefix of a longer identifier is left behind. The
+    others keep their seq, hold no text, and name that chunk in
+    `bench_joined_into`. Chunks of any kind count as adjacent, whatever events
+    come between. An identifier longer than WINDOW may not be caught whole."""
     out = [json.loads(json.dumps(e)) for e in events if isinstance(e, dict)]
     window = []  # (content, event) of the trailing chunks, oldest first
-
-    def joined(run):
-        return "".join(c["text"] for c, _ in run)
-
     for e in out:
         content = chunk_text(e)
         if content is None:
             continue
-        b = content["text"]
-        for j in range(len(window) - 1, -1, -1):
-            run = window[j:]
-            a = joined(run)
-            if redact_core(a + b, local) != redact_core(a, local) + redact_core(b, local):
-                head, head_event = run[0]
-                head["text"] = a + b
-                for c, ev in run[1:] + [(content, e)]:
-                    if c is not head:
-                        c["text"] = ""
-                        ev["data"]["bench_joined_into"] = head_event.get("seq")
-                window = window[:j] + [run[0]]
-                break
+        a, b = "".join(c["text"] for c, _ in window), content["text"]
+        if window and redact_core(a + b, local) != redact_core(a, local) + redact_core(b, local):
+            head, head_event = window[0]
+            head["text"] = a + b
+            for c, ev in window[1:] + [(content, e)]:
+                c["text"] = ""
+                ev["data"]["bench_joined_into"] = head_event.get("seq")
+            window = [window[0]]
         else:
             window.append((content, e))
         while len(window) > 1 and sum(len(c["text"]) for c, _ in window[1:]) > WINDOW:
