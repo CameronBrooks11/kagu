@@ -415,6 +415,7 @@ class Capture(unittest.TestCase):
         self.assertIn("- [ ] it ran", trial_md)
         self.assertIn("Canary occurrences in the raw log: 2", trial_md)
         self.assertFalse(any(line != line.rstrip() for line in trial_md.splitlines()), "trailing whitespace")
+        self.assertTrue(trial_md.endswith("\n") and not trial_md.endswith("\n\n"), "one newline at the end")
 
     def test_numbering_continues_after_a_deleted_trial(self):
         trials = self.root / "trials"

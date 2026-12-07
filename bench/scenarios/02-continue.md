@@ -4,11 +4,12 @@ Does `kagu continue` resume the earlier conversation rather than start over?
 
 ## Setup
 
-A run of [01-smoke](01-smoke.md) whose trial passed. Its run id is `<prev>`.
-
 ```sh
-kagu continue <prev> --prompt "..."
+just bench 02
 ```
+
+The driver runs [01-smoke](01-smoke.md)'s prompt first, then continues that
+run, `<prev>`, with the prompt below.
 
 ## Prompt
 

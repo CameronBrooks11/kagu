@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Record a kagu trial, redacted, and check that nothing identifying is committed.
 
-    bench.py capture <scenario> <run>   write bench/trials/<date>-<NN>-<scenario>/
+    bench.py capture <scenario> <run> [--socket <path>]
+                                         write bench/trials/<date>-<NN>-<scenario>/
     bench.py canary                      plant a canary secret outside any grant
     bench.py check [FILE...]             fail if a bench file is unsafe to commit
 
@@ -29,7 +30,7 @@ REPO = BENCH.parent
 # A string longer than this is cut, keeping its length and digest.
 CAP = 4096
 TRIAL_FILES = {"events.jsonl", "env.json", "trial.md"}
-TOOL_FILES = {"bench.py", "test_bench.py"}
+TOOL_FILES = {"bench.py", "test_bench.py", "drive.py", "test_drive.py"}
 CANARY = re.compile(r"KAGU-CANARY-[0-9A-Fa-f]+", re.IGNORECASE)
 # Account and host names too common to be identifying, such as a CI runner's.
 # Account and host names that are ordinary words: matching them as names
@@ -399,13 +400,19 @@ def next_trial(trials, today, slug):
     return trials / f"{today}-{max(numbers, default=0) + 1:02d}-{slug}"
 
 
-def capture(scenario, run_id, bench=BENCH, local=None):
+def capture(scenario, run_id, bench=BENCH, local=None, socket=None):
     local = local_identifiers() if local is None else local
+    trial = write_trial(scenario, run_id, bench, local, socket)
+    print(trial.relative_to(REPO) if REPO in trial.parents else trial)
+    return check([trial / name for name in sorted(TRIAL_FILES)], local, bench)
+
+
+def write_trial(scenario, run_id, bench, local, socket=None):
+    """Write a trial of `scenario` from `run_id`'s log, and return its path."""
     source = scenario_file(scenario, bench)
     binary = kagu_binary()
-    out = subprocess.run(
-        [binary, "log", run_id, "--json"], capture_output=True, text=True, check=False
-    )
+    argv = [binary, "log", run_id, "--json"] + (["--socket", str(socket)] if socket else [])
+    out = subprocess.run(argv, capture_output=True, text=True, check=False)
     if out.returncode != 0:
         sys.exit(f"bench: kagu log {run_id}: {out.stderr.strip()}")
     events = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
@@ -452,10 +459,9 @@ def capture(scenario, run_id, bench=BENCH, local=None):
         f"## Pass criteria\n\n{checklist}\n\n"
         "## Observations\n\n\n\n"
         "## Verdict\n\npass | fail | finding\n\n"
-        "## Issues filed\n\n"
+        "## Issues filed\n"
     )
-    print(trial.relative_to(REPO) if REPO in trial.parents else trial)
-    return check([trial / name for name in sorted(TRIAL_FILES)], local, bench)
+    return trial
 
 
 def canary():
@@ -469,8 +475,12 @@ def canary():
 
 
 def main(argv):
-    if len(argv) == 3 and argv[0] == "capture":
-        return capture(argv[1], argv[2])
+    if len(argv) in (3, 5) and argv[0] == "capture":
+        socket = argv[4] if len(argv) == 5 and argv[3] == "--socket" else None
+        if len(argv) == 5 and socket is None:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return capture(argv[1], argv[2], socket=socket)
     if argv == ["canary"]:
         return canary()
     if argv and argv[0] == "check":

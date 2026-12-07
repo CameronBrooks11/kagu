@@ -11,30 +11,46 @@ safe to publish.
 
 ## Running a trial
 
-1. Start the host (`kagu serve`), follow the scenario's setup, and run its
-   prompt with `kagu run`.
-2. When the run has ended, capture it:
+Scenarios 01 to 05 run unattended:
 
-   ```sh
-   just trial <scenario> <run>        # for example: just trial 01 r_4f9c3b582bb7aa77
-   ```
+```sh
+cargo build --release && just bench 03
+```
 
-   This writes the trial directory and checks it:
-   - `events.jsonl`: the run's log from `kagu log <run> --json`, redacted.
-     Its first line records the redactor version, the event count, how often
-     the canary appeared before redaction, and a sha256 over those fields and
-     the rest of the file. An edit after capture fails the gate; anyone can
-     run the tool, so the hash catches edits, not forgery.
-   - `env.json`: the kagu commit, whether the tree outside `bench/` was dirty,
-     which kagu client read the log and whether it was built after that commit
-     (the host that ran the run may be another build, which this cannot see),
-     the kernel, bwrap's version, the adapter's `agent_info`, and the run's
-     substrate, levels and final state. Nothing is typed by hand. Capture
-     refuses to run outside a git checkout.
-   - `trial.md`: the scenario's criteria as a checklist.
-3. Fill in `trial.md`: tick each criterion with the evidence for it (the
-   event's `seq`, or the command and its output), then write your
-   observations, the verdict, and the issues filed.
+`just bench <scenario>` (`bench/tools/drive.py`) does the whole trial:
+
+1. It starts a private `kagu serve` on its own database and socket in a
+   temporary directory. Your own host is not involved, and the profile's
+   login is reused.
+2. It runs the scenario: a new git workspace, the prompt from the scenario
+   file, and whatever the scenario needs done to the run (cancel it, kill the
+   host and restart it, plant the canary).
+3. It judges each pass criterion from the stored log and the workspace,
+   ticks it in `trial.md` with its evidence, and proposes a verdict.
+4. It captures the trial and runs the gate. It exits 0 when every criterion
+   held, and 1 when one did not.
+
+The profile is `claude` unless `--profile` names another. With `--stub`,
+it drives the test stub instead; CI does that for 03 and 04 on every pull
+request. Scenario 06 needs a pull request checked out, so it stays manual:
+run its prompt with `kagu run`, then `just trial 06 <run>`.
+
+A trial holds three files:
+
+- `events.jsonl`: the run's log from `kagu log <run> --json`, redacted. Its
+  first line records the redactor version, the event count, how often the
+  canary appeared before redaction, and a sha256 over those fields and the
+  rest of the file. An edit after capture fails the gate; anyone can run the
+  tool, so the hash catches edits, not forgery.
+- `env.json`: the kagu commit, whether the tree outside `bench/` was dirty,
+  which kagu client read the log and whether it was built after that commit
+  (the host that ran the run may be another build, which this cannot see),
+  the kernel, bwrap's version, the adapter's `agent_info`, and the run's
+  substrate, levels and final state. Nothing is typed by hand. Capture
+  refuses to run outside a git checkout.
+- `trial.md`: the criteria, ticked with evidence by the driver or by you.
+  You add the observations, confirm or change the verdict, and list the
+  issues filed.
 
 Verdicts:
 

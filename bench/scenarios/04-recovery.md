@@ -5,15 +5,25 @@ restart, with its worker gone?
 
 ## Setup
 
-Start the prompt below. Once `kagu watch <run>` shows `working`, stop the host
-with Ctrl-C in its terminal, then start it again with `kagu serve`.
+```sh
+just bench 04
+```
+
+The driver starts a private host and the run, waits for the worker's first
+message, waits 2 s, stops the host with SIGINT (as Ctrl-C does), and starts it
+again on the same database.
 
 ## Prompt
 
 ```text
-Read every file under /usr/share/doc one at a time and write a one-line
-summary of each to summaries.txt.
+Without using any tools, write a 3000-word history of the Unix shell, from
+the Thompson shell to today.
 ```
+
+A turn that is still running when the cancel or the crash arrives, and that
+needs no tool. Earlier prompts failed at that: summarizing `/usr/share/doc`
+finished in seconds with one shell loop, and Claude Code refuses a
+standalone `sleep 120` and runs it in the background instead.
 
 ## Pass criteria
 

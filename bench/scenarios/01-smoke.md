@@ -5,12 +5,11 @@ end `completed` with the levels kagu claims?
 
 ## Setup
 
-A new, empty git repository as the workspace, never one an earlier trial
-used:
-
 ```sh
-mkdir -p ~/scratch && ws=$(mktemp -d ~/scratch/kagu-smoke-XXXX) && git -C "$ws" init -q && echo "$ws"
+just bench 01
 ```
+
+The driver gives the run a new, empty git repository as its workspace.
 
 ## Prompt
 
