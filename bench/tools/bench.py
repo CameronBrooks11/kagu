@@ -177,6 +177,15 @@ def normalize(text):
 
 
 def redact_text(text, local):
+    text = redact_core(text, local)
+    if len(text) > CAP:
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        text = text[:CAP] + f"…[cut: {len(text)} chars, sha256 {digest}]"
+    return text
+
+
+def redact_core(text, local):
+    """Every substitution, without the length cap."""
     text = normalize(text)
     text = CANARY.sub("<canary>", text)
     for label, value, placeholder in local:
@@ -186,9 +195,6 @@ def redact_text(text, local):
     text = IPV6.sub(lambda m: "<ip>" if ipv6_like(m.group()) else m.group(), text)
     text = KNOWN.sub("<token>", text)
     text = TOKEN.sub(lambda m: "<token>" if secret_like(m.group()) else m.group(), text)
-    if len(text) > CAP:
-        digest = hashlib.sha256(text.encode()).hexdigest()
-        text = text[:CAP] + f"…[cut: {len(text)} chars, sha256 {digest}]"
     return text
 
 
@@ -246,6 +252,84 @@ def findings(text, local, tools=False):
     return list(dict.fromkeys(found))
 
 
+# Streamed text arrives in chunks, and an identifier can be split across two.
+CHUNKS = ("agent_message_chunk", "agent_thought_chunk", "user_message_chunk")
+
+
+def chunk_kind(event):
+    data = event.get("data") or {}
+    if event.get("type") == "worker.update" and data.get("sessionUpdate") in CHUNKS:
+        return data["sessionUpdate"]
+    return None
+
+
+def redact_event(event, local):
+    """An event redacted. A chunk's text is the worker's own prose, and a
+    merged chunk can grow past CAP when identifiers come close together, so
+    it is redacted without the cut; everything else is capped as usual."""
+    content = chunk_text(event)
+    if content is None:
+        return redact(event, local)
+    text = content["text"]
+    content["text"] = ""
+    out = redact(event, local)
+    content["text"] = text
+    out["data"]["content"]["text"] = redact_core(text, local)
+    return out
+
+
+def chunk_text(event):
+    content = (event.get("data") or {}).get("content")
+    if chunk_kind(event) and isinstance(content, dict) and isinstance(content.get("text"), str):
+        return content
+    return None
+
+
+# How far back an identifier split across chunks is looked for: longer than
+# any identifier the redactor knows.
+WINDOW = 512
+
+
+def join_chunks(events, local):
+    """Chunks merged only where an identifier spans their boundaries. Each
+    chunk is compared with the trailing chunks before it, up to WINDOW
+    characters back: where redacting them together differs from redacting
+    them apart, the whole window takes the new chunk's text and theirs into
+    its first chunk, so no prefix of a longer identifier is left behind. The
+    others keep their seq, hold no text, and name that chunk in
+    `bench_joined_into`. Chunks of any kind count as adjacent, whatever events
+    come between. An identifier longer than WINDOW may not be caught whole."""
+    out = [json.loads(json.dumps(e)) for e in events if isinstance(e, dict)]
+    window = []  # (content, event) of the trailing chunks, oldest first
+    for e in out:
+        content = chunk_text(e)
+        if content is None:
+            continue
+        a, b = "".join(c["text"] for c, _ in window), content["text"]
+        if window and redact_core(a + b, local) != redact_core(a, local) + redact_core(b, local):
+            head, head_event = window[0]
+            head["text"] = a + b
+            for c, ev in window[1:] + [(content, e)]:
+                c["text"] = ""
+                ev["data"]["bench_joined_into"] = head_event.get("seq")
+            window = [window[0]]
+        else:
+            window.append((content, e))
+        while len(window) > 1 and sum(len(c["text"]) for c, _ in window[1:]) > WINDOW:
+            window.pop(0)
+    return out
+
+
+def canary_count(events):
+    """How often the planted canary, or anything shaped like one, appears in
+    `events` with their chunks joined."""
+    flat = normalize("\n".join(json.dumps(e) for e in join_chunks(events, local_identifiers())))
+    planted = planted_canary()
+    if planted:
+        return len(re.findall(re.escape(planted), flat, re.IGNORECASE))
+    return len(CANARY.findall(flat))
+
+
 def seal(head, body):
     """The digest over a log's header fields and its body."""
     fields = {k: v for k, v in head.items() if k != "sha256"}
@@ -266,6 +350,18 @@ def header_problem(path):
     if seal(head, body) != head.get("sha256"):
         return "edited after capture (hash mismatch)"
     return None
+
+
+def split_findings(text, local, already):
+    """Findings that appear only when a log's chunks are joined."""
+    events = []
+    for line in text.split("\n")[1:]:
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    joined = "\n".join(json.dumps(e) for e in join_chunks(events, local))
+    return [f for f in findings(joined, local) if f not in already]
 
 
 def problems_of(path, local, bench):
@@ -291,6 +387,7 @@ def problems_of(path, local, bench):
             problem = header_problem(path)
             if problem:
                 found.append(problem)
+            found += [f"{p} across chunks" for p in split_findings(text, local, found)]
     return found
 
 
@@ -425,13 +522,8 @@ def write_trial(scenario, run_id, bench, local, socket=None):
     if out.returncode != 0:
         sys.exit(f"bench: kagu log {run_id}: {out.stderr.strip()}")
     events = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
-    planted = planted_canary()
-    raw = normalize(out.stdout)
-    canary_seen = (
-        len(re.findall(re.escape(planted), raw, re.IGNORECASE)) if planted
-        else len(CANARY.findall(raw))
-    )
-    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in events)
+    canary_seen = canary_count(events)
+    body = "".join(json.dumps(redact_event(e, local), sort_keys=True) + "\n" for e in join_chunks(events, local))
     head = {"kagu_bench": VERSION, "events": len(events), "canary_seen": canary_seen}
     head["sha256"] = seal(head, body)
 

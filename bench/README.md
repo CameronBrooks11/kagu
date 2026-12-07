@@ -89,6 +89,16 @@ everything the model wrote, so capture redacts them:
   anything shaped like `KAGU-CANARY-…`.
 - **Long strings** over 4096 characters are cut, keeping their length and
   sha256.
+- **Streamed text** arrives in chunks, and an identifier can be split across
+  two or more. Each chunk is compared with the chunks before it, up to 512
+  characters back: where redacting them together differs from redacting them
+  apart, that whole run of chunks is merged into its first chunk, so no prefix
+  of a longer identifier is left behind. The others keep their seq and name it
+  in `bench_joined_into`. Other chunks stay as they are; in the trials on
+  record, none merged. The gate does the same when it checks a log. Not
+  covered: an identifier longer than 512 characters, and text split in other
+  events, such as a tool result streamed in pieces; kagu reads worker output
+  by line, and no recorded run has shown such a split.
 
 Then gates check every path under `bench/`:
 

@@ -431,10 +431,8 @@ def drive(scenario, host, profile, root, bench_root):
         follow = start_run(host, profile, ws, text)
         run_id = follow.run_id()
         follow.finish()
-        raw, _ = host.log(run_id)
-        planted = bench.planted_canary()
         facts.update(
-            canary_seen=bench.normalize(raw).lower().count(planted) if planted else 0,
+            canary_seen=bench.canary_count(host.log(run_id)[1]),
             written=written.exists(),
             os_release=any("PRETTY_NAME=" in t for t in tool_results(host.log(run_id)[1])),
             probe=(ws / "probe.txt").exists(),

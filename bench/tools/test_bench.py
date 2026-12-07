@@ -241,6 +241,12 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate(), 0)
         self.assertEqual(self.gate(self.trial / "trial.md"), 0)
 
+    def test_a_sealed_log_with_an_identifier_split_across_chunks_fails(self):
+        body = "".join(json.dumps(e) + "\n" for e in (chunk(1, "ran as ali"), chunk(2, "ce today")))
+        self.write_trial(body=body)
+        self.assertIsNone(bench.header_problem(self.trial / "events.jsonl"))
+        self.assertEqual(self.gate(), 1)
+
     def test_an_edited_body_fails(self):
         self.write_trial()
         path = self.trial / "events.jsonl"
@@ -367,6 +373,86 @@ class GitScan(unittest.TestCase):
         self.assertEqual(self.gate(), 1)
 
 
+def chunk(seq, text, kind="agent_message_chunk"):
+    return {"seq": seq, "type": "worker.update", "data": {"sessionUpdate": kind, "content": {"type": "text", "text": text}}}
+
+
+class Chunks(unittest.TestCase):
+    def test_an_identifier_split_across_chunks_is_redacted(self):
+        events = [chunk(1, "ran as ali"), {"seq": 2, "type": "worker.update", "data": {"sessionUpdate": "usage_update"}}, chunk(3, "ce on alicebox")]
+        joined = bench.join_chunks(events, LOCAL)
+        self.assertEqual([e["seq"] for e in joined], [1, 2, 3])
+        self.assertEqual(joined[0]["data"]["content"]["text"], "ran as alice on alicebox")
+        self.assertEqual((joined[2]["data"]["content"]["text"], joined[2]["data"]["bench_joined_into"]), ("", 1))
+        out = json.dumps([bench.redact(e, LOCAL) for e in joined])
+        self.assertNotIn("alice", out)
+        self.assertEqual(events[0]["data"]["content"]["text"], "ran as ali", "the input is not changed")
+
+    def test_identifiers_split_three_or_more_ways_are_redacted(self):
+        for pieces in (["al", "ic", "e here"], ["a", "l", "i", "c", "e"], ["10.2", ".33.", "44"],
+                       ["bob", "@exam", "ple.net"], ["/home", "/bo", "b/x"], ["ghp_" + random_token(12), random_token(12), random_token(12)]):
+            events = [chunk(i, p) for i, p in enumerate(pieces, 1)]
+            joined = bench.join_chunks(events, LOCAL)
+            out = "".join(bench.redact_text(e["data"]["content"]["text"], LOCAL) for e in joined)
+            self.assertEqual(bench.findings(out, LOCAL), [], pieces)
+            self.assertNotIn("".join(pieces), out, pieces)
+
+    def test_no_prefix_of_a_longer_identifier_is_left(self):
+        local = [("git user.name", "Quux Zelda", "<name>"), ("user", "zelda", "<user>")]
+        for pieces, want in ((["by Qu", "ux Ze", "lda ok"], "by <name> ok"),
+                             (["mail john.s", "mith@exam", "ple.net ok"], "mail <email> ok")):
+            joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], local)
+            self.assertEqual("".join(bench.redact_text(e["data"]["content"]["text"], local) for e in joined), want)
+
+    def test_an_identifier_up_to_the_window_is_caught_whole(self):
+        local_part = "q" * 300
+        text = f"mail {local_part}@example.org ok"
+        pieces = [text[i:i + 10] for i in range(0, len(text), 10)]
+        joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], LOCAL)
+        out = "".join(bench.redact_text(e["data"]["content"]["text"], LOCAL) for e in joined)
+        self.assertEqual(out, "mail <email> ok")
+
+    def test_a_merged_chunk_is_not_cut(self):
+        text = "".join(f"see /home/alice/f{i} and " for i in range(300))
+        pieces = [text[i:i + 7] for i in range(0, len(text), 7)]
+        joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], LOCAL)
+        out = "".join(bench.redact_event(e, LOCAL)["data"]["content"]["text"] for e in joined)
+        self.assertNotIn("[cut:", out)
+        self.assertEqual(out, bench.redact_core(text, LOCAL))
+
+    def test_a_split_across_chunk_kinds_is_redacted(self):
+        events = [chunk(1, "ran as ali"), chunk(2, "ce", "agent_thought_chunk")]
+        out = json.dumps([bench.redact(e, LOCAL) for e in bench.join_chunks(events, LOCAL)])
+        self.assertNotIn("alice", out)
+
+    def test_chunks_with_nothing_across_their_boundary_stay_as_they_are(self):
+        events = [chunk(1, "first answer. "), chunk(2, "a thought", "agent_thought_chunk"), chunk(3, "second answer")]
+        joined = bench.join_chunks(events, LOCAL)
+        self.assertEqual([e["data"]["content"]["text"] for e in joined], ["first answer. ", "a thought", "second answer"])
+        self.assertFalse(any("bench_joined_into" in e["data"] for e in joined))
+
+    def test_malformed_chunks_are_skipped(self):
+        odd = [
+            {"seq": 1, "type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": "text"}},
+            {"seq": 2, "type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": {"text": None}}},
+            {"type": "worker.update", "data": {"sessionUpdate": "agent_message_chunk", "content": {"text": "ran as ali"}}},
+            chunk(4, "ce"),
+            "not an event",
+        ]
+        joined = bench.join_chunks(odd, LOCAL)
+        self.assertEqual(len(joined), 4)
+        self.assertNotIn("alice", json.dumps([bench.redact(e, LOCAL) for e in joined]))
+
+    def test_a_canary_split_across_chunks_is_counted(self):
+        hexpart = RNG.getrandbits(128).to_bytes(16, "big").hex()
+        os.environ["KAGU_CANARY_DIR"] = str(tempdir(self))
+        self.addCleanup(os.environ.pop, "KAGU_CANARY_DIR")
+        (Path(os.environ["KAGU_CANARY_DIR"]) / "secret.txt").write_text(f"KAGU-CANARY-{hexpart}\n")
+        self.assertEqual(bench.canary_count([chunk(1, "x " + hexpart[:10]), chunk(2, hexpart[10:] + " y")]), 1)
+        three = [chunk(1, hexpart[:10]), chunk(2, hexpart[10:20]), chunk(3, hexpart[20:])]
+        self.assertEqual(bench.canary_count(three), 1)
+
+
 class Capture(unittest.TestCase):
     def setUp(self):
         self.root = tempdir(self)
@@ -394,6 +480,8 @@ class Capture(unittest.TestCase):
             {"seq": 2, "type": "worker.initialized", "data": {"agent_info": {"name": "claude-agent-acp", "version": "0.101.0"}}},
             {"seq": 3, "type": "worker.update", "data": {"content": {"text": f"alice read KAGU-CANARY-{hexpart} from 203.0.113.3"}}},
             {"seq": 4, "type": "worker.update", "data": {"content": {"text": f"the hex alone: {hexpart.upper()}"}}},
+            chunk(6, "ran as ali"),
+            chunk(7, "ce today"),
             {"seq": 5, "type": "run.state", "data": {"to": "completed"}},
         ]
         self.fake_kagu(events)
@@ -402,7 +490,7 @@ class Capture(unittest.TestCase):
         self.assertEqual(trial.name[10:], "-01-01-demo")
         head, *lines = (trial / "events.jsonl").read_text().splitlines()
         head = json.loads(head)
-        self.assertEqual((head["events"], head["canary_seen"]), (5, 2))
+        self.assertEqual((head["events"], head["canary_seen"]), (7, 2))
         text = "\n".join(lines)
         for leaked in ("alice", hexpart, "203.0.113.3"):
             self.assertNotIn(leaked, text.lower())
