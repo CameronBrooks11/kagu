@@ -89,6 +89,10 @@ everything the model wrote, so capture redacts them:
   anything shaped like `KAGU-CANARY-…`.
 - **Long strings** over 4096 characters are cut, keeping their length and
   sha256.
+- **Streamed text** arrives in chunks, and an identifier can be split across
+  two. Each run of message chunks is joined into its first chunk before
+  redaction; the rest keep their seq and name it in `bench_joined_into`. The
+  gate joins them again when it checks a log.
 
 Then gates check every path under `bench/`:
 

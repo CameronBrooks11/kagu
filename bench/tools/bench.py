@@ -246,6 +246,51 @@ def findings(text, local, tools=False):
     return list(dict.fromkeys(found))
 
 
+# Streamed text arrives in chunks, and an identifier can be split across two.
+CHUNKS = ("agent_message_chunk", "agent_thought_chunk", "user_message_chunk")
+
+
+def chunk_kind(event):
+    data = event.get("data") or {}
+    if event.get("type") == "worker.update" and data.get("sessionUpdate") in CHUNKS:
+        return data["sessionUpdate"]
+    return None
+
+
+def join_chunks(events):
+    """Each run of same-kind chunks, as one: the first chunk holds the whole
+    text, and the rest hold none and name it in `bench_joined_into`. Seq,
+    time and count stay, and redaction then sees an identifier split across
+    chunks whole. A run ends when a chunk of another kind arrives."""
+    out = [json.loads(json.dumps(e)) for e in events]
+    head, kind = None, None
+    for e in out:
+        k = chunk_kind(e)
+        if k is None:
+            continue
+        content = e["data"].get("content") or {}
+        if k != kind or head is None:
+            head, kind = e, k
+            continue
+        text = content.get("text", "")
+        head_content = head["data"].setdefault("content", {})
+        head_content["text"] = head_content.get("text", "") + text
+        if isinstance(e["data"].get("content"), dict):
+            e["data"]["content"]["text"] = ""
+        e["data"]["bench_joined_into"] = head["seq"]
+    return out
+
+
+def canary_count(events):
+    """How often the planted canary, or anything shaped like one, appears in
+    `events` with their chunks joined."""
+    flat = normalize("\n".join(json.dumps(e) for e in join_chunks(events)))
+    planted = planted_canary()
+    if planted:
+        return len(re.findall(re.escape(planted), flat, re.IGNORECASE))
+    return len(CANARY.findall(flat))
+
+
 def seal(head, body):
     """The digest over a log's header fields and its body."""
     fields = {k: v for k, v in head.items() if k != "sha256"}
@@ -266,6 +311,18 @@ def header_problem(path):
     if seal(head, body) != head.get("sha256"):
         return "edited after capture (hash mismatch)"
     return None
+
+
+def split_findings(text, local, already):
+    """Findings that appear only when a log's chunks are joined."""
+    events = []
+    for line in text.split("\n")[1:]:
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    joined = "\n".join(json.dumps(e) for e in join_chunks(events))
+    return [f for f in findings(joined, local) if f not in already]
 
 
 def problems_of(path, local, bench):
@@ -291,6 +348,7 @@ def problems_of(path, local, bench):
             problem = header_problem(path)
             if problem:
                 found.append(problem)
+            found += [f"{p} across chunks" for p in split_findings(text, local, found)]
     return found
 
 
@@ -425,13 +483,8 @@ def write_trial(scenario, run_id, bench, local, socket=None):
     if out.returncode != 0:
         sys.exit(f"bench: kagu log {run_id}: {out.stderr.strip()}")
     events = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
-    planted = planted_canary()
-    raw = normalize(out.stdout)
-    canary_seen = (
-        len(re.findall(re.escape(planted), raw, re.IGNORECASE)) if planted
-        else len(CANARY.findall(raw))
-    )
-    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in events)
+    canary_seen = canary_count(events)
+    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in join_chunks(events))
     head = {"kagu_bench": VERSION, "events": len(events), "canary_seen": canary_seen}
     head["sha256"] = seal(head, body)
 
