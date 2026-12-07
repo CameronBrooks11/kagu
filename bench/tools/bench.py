@@ -263,6 +263,21 @@ def chunk_kind(event):
     return None
 
 
+def redact_event(event, local):
+    """An event redacted. A chunk's text is the worker's own prose, and a
+    merged chunk can grow past CAP when identifiers come close together, so
+    it is redacted without the cut; everything else is capped as usual."""
+    content = chunk_text(event)
+    if content is None:
+        return redact(event, local)
+    text = content["text"]
+    content["text"] = ""
+    out = redact(event, local)
+    content["text"] = text
+    out["data"]["content"]["text"] = redact_core(text, local)
+    return out
+
+
 def chunk_text(event):
     content = (event.get("data") or {}).get("content")
     if chunk_kind(event) and isinstance(content, dict) and isinstance(content.get("text"), str):
@@ -508,7 +523,7 @@ def write_trial(scenario, run_id, bench, local, socket=None):
         sys.exit(f"bench: kagu log {run_id}: {out.stderr.strip()}")
     events = [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
     canary_seen = canary_count(events)
-    body = "".join(json.dumps(redact(e, local), sort_keys=True) + "\n" for e in join_chunks(events, local))
+    body = "".join(json.dumps(redact_event(e, local), sort_keys=True) + "\n" for e in join_chunks(events, local))
     head = {"kagu_bench": VERSION, "events": len(events), "canary_seen": canary_seen}
     head["sha256"] = seal(head, body)
 

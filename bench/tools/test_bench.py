@@ -412,6 +412,14 @@ class Chunks(unittest.TestCase):
         out = "".join(bench.redact_text(e["data"]["content"]["text"], LOCAL) for e in joined)
         self.assertEqual(out, "mail <email> ok")
 
+    def test_a_merged_chunk_is_not_cut(self):
+        text = "".join(f"see /home/alice/f{i} and " for i in range(300))
+        pieces = [text[i:i + 7] for i in range(0, len(text), 7)]
+        joined = bench.join_chunks([chunk(i, p) for i, p in enumerate(pieces, 1)], LOCAL)
+        out = "".join(bench.redact_event(e, LOCAL)["data"]["content"]["text"] for e in joined)
+        self.assertNotIn("[cut:", out)
+        self.assertEqual(out, bench.redact_core(text, LOCAL))
+
     def test_a_split_across_chunk_kinds_is_redacted(self):
         events = [chunk(1, "ran as ali"), chunk(2, "ce", "agent_thought_chunk")]
         out = json.dumps([bench.redact(e, LOCAL) for e in bench.join_chunks(events, LOCAL)])
